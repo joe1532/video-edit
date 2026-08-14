@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="da">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: "Source Sans Pro", sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        color: var(--text-color, #31333f);
+        background: transparent;
+      }
+
+      .panel {
+        padding: 12px;
+        border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+        border-radius: 10px;
+      }
+
+      .instruction {
+        margin: 0 0 10px;
+        font-size: 0.92rem;
+      }
+
+      .buttons, .times {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      button {
+        min-height: 42px;
+        padding: 8px 12px;
+        border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+        border-radius: 8px;
+        color: inherit;
+        background: color-mix(in srgb, currentColor 7%, transparent);
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: #ff4b4b;
+        color: #ff4b4b;
+      }
+
+      button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+      .times { margin-top: 10px; }
+
+      .time {
+        padding: 8px;
+        border-radius: 8px;
+        background: color-mix(in srgb, currentColor 6%, transparent);
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .time span {
+        display: block;
+        font-size: 0.78rem;
+        opacity: 0.72;
+      }
+
+      .track {
+        position: relative;
+        height: 8px;
+        margin-top: 12px;
+        overflow: hidden;
+        border-radius: 99px;
+        background: color-mix(in srgb, currentColor 13%, transparent);
+      }
+
+      .selection {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        border-radius: 99px;
+        background: #ff4b4b;
+      }
+
+      .status {
+        min-height: 20px;
+        margin: 8px 0 0;
+        font-size: 0.82rem;
+        opacity: 0.75;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        body { color: #fafafa; }
+      }
+    </style>
+  </head>
+  <body>
+    <section class="panel">
+      <p class="instruction">
+        Flyt videoens afspilningsmarkør med musen, og gem positionen her.
+      </p>
+      <div class="buttons">
+        <button id="mark-start" type="button">Marker start her</button>
+        <button id="mark-end" type="button">Marker slut her</button>
+      </div>
+      <div class="times">
+        <div class="time"><span>START</span><strong id="start-time">00:00:00.000</strong></div>
+        <div class="time"><span>SLUT</span><strong id="end-time">00:00:00.000</strong></div>
+      </div>
+      <div class="track"><div class="selection" id="selection"></div></div>
+      <p class="status" id="status">Finder videoafspilleren …</p>
+    </section>
+
+    <script>
+      const COMPONENT_READY = "streamlit:componentReady";
+      const SET_COMPONENT_VALUE = "streamlit:setComponentValue";
+      const SET_FRAME_HEIGHT = "streamlit:setFrameHeight";
+      const RENDER = "streamlit:render";
+
+      let args = { start_seconds: 0, end_seconds: 0, duration: 0 };
+      let video = null;
+
+      function send(type, data = {}) {
+        window.parent.postMessage({ isStreamlitMessage: true, type, ...data }, "*");
+      }
+
+      function formatTime(value) {
+        const safe = Math.max(0, Number(value) || 0);
+        const hours = Math.floor(safe / 3600);
+        const minutes = Math.floor((safe % 3600) / 60);
+        const seconds = Math.floor(safe % 60);
+        const millis = Math.floor((safe % 1) * 1000);
+        return [hours, minutes, seconds].map((part) => String(part).padStart(2, "0")).join(":")
+          + "." + String(millis).padStart(3, "0");
+      }
+
+      function findPrecedingVideo() {
+        try {
+          const frame = window.frameElement;
+          const candidates = [...window.parent.document.querySelectorAll("video")]
+            .filter((candidate) => candidate.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING);
+          video = candidates.at(-1) || null;
+        } catch (_) {
+          video = null;
+        }
+
+        const status = document.getElementById("status");
+        const buttons = document.querySelectorAll("button");
+        buttons.forEach((button) => { button.disabled = !video; });
+        status.textContent = video
+          ? `Aktuel position: ${formatTime(video.currentTime)}`
+          : "Videoafspilleren kunne ikke findes. Genindlæs siden, hvis problemet fortsætter.";
+      }
+
+      function updateDisplay() {
+        const start = Number(args.start_seconds) || 0;
+        const end = Number(args.end_seconds) || 0;
+        const duration = Math.max(Number(args.duration) || 0, 0.001);
+        document.getElementById("start-time").textContent = formatTime(start);
+        document.getElementById("end-time").textContent = formatTime(end);
+        const selection = document.getElementById("selection");
+        selection.style.left = `${Math.min(100, Math.max(0, start / duration * 100))}%`;
+        selection.style.width = `${Math.min(100, Math.max(0, (end - start) / duration * 100))}%`;
+      }
+
+      function mark(action) {
+        findPrecedingVideo();
+        if (!video) return;
+        const time = Math.min(Number(args.duration) || video.duration, Math.max(0, video.currentTime));
+        send(SET_COMPONENT_VALUE, {
+          dataType: "json",
+          value: { action, time, event_id: `${Date.now()}-${Math.random()}` },
+        });
+      }
+
+      document.getElementById("mark-start").addEventListener("click", () => mark("start"));
+      document.getElementById("mark-end").addEventListener("click", () => mark("end"));
+
+      window.addEventListener("message", (event) => {
+        if (!event.data || event.data.type !== RENDER) return;
+        args = event.data.args || args;
+        updateDisplay();
+        findPrecedingVideo();
+        send(SET_FRAME_HEIGHT, { height: document.documentElement.scrollHeight });
+      });
+
+      setInterval(() => {
+        if (!video || !video.isConnected) findPrecedingVideo();
+        if (video) document.getElementById("status").textContent = `Aktuel position: ${formatTime(video.currentTime)}`;
+      }, 250);
+
+      send(COMPONENT_READY, { apiVersion: 1 });
+      send(SET_FRAME_HEIGHT, { height: document.documentElement.scrollHeight });
+    </script>
+  </body>
+</html>

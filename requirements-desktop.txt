@@ -1,0 +1,5 @@
+PySide6>=6.8,<7
+faster-whisper>=1.2,<2
+# 4.8.1 bliver blokeret af Windows' programkontrol på denne computer.
+ctranslate2==4.6.3
+truststore>=0.10,<1
